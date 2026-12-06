@@ -2061,13 +2061,14 @@ window.addEventListener('keydown', e => {
   if (e.key === 'q' || e.key === 'Q') { if (player.drink || player.dessert) putDrinkDown(); else pickUpDrink(); return; }
   if (e.key === 'b' || e.key === 'B') { takeBite(); return; }
   if (e.key === 'c' || e.key === 'C') { takeSip(); return; }
-  const k = e.key.toLowerCase();
+  const k = (e.key || '').toLowerCase();
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
     keys.add(k);
     e.preventDefault();
   }
 });
-window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+// autofill and password managers fire key events that carry no key at all
+window.addEventListener('keyup', e => { if (e.key) keys.delete(e.key.toLowerCase()); });
 window.addEventListener('blur', () => keys.clear());
 
 // ───────────────────────────────────────── panels & toasts
@@ -4868,7 +4869,7 @@ function strumChord(i, up) {
 window.addEventListener('keydown', e => {
   const pianoOpen = !$('pianoPanel').classList.contains('hidden'), guitarOpen = !$('guitarPanel').classList.contains('hidden');
   if ((!pianoOpen && !guitarOpen) || ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
-  const k = e.key.toLowerCase();
+  const k = (e.key || '').toLowerCase();
   if (k === 'escape') return;
   if (pianoOpen && k in PIANO_KEYS) { if (!e.repeat) pressPiano(PIANO_KEYS[k]); }
   else if (guitarOpen && /^[1-8]$/.test(k)) { if (!e.repeat) strumChord(Number(k) - 1, e.shiftKey); }
