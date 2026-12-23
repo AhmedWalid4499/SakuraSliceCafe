@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { pbrMaps, lightShaft, translucent } from './gfx.js';
 
 export const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o });
 export const shade = m => { m.castShadow = true; m.receiveShadow = true; return m; };
@@ -42,7 +43,9 @@ export function shell({ group, R, floor, floorMap, wallColor, lowColor, ceilColo
   const W = R.maxX - R.minX, D = R.maxZ - R.minZ;
   const surfaces = [];
   const wood = std('#7a4e33', { roughness: 0.55 });
-  const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, D), std('#ffffff', { map: floorMap, roughness: 0.7 }));
+  // (the floor's normal and roughness maps come from its own texture — gfx.js)
+  const fpbr = floorMap && floorMap.image ? pbrMaps(floorMap.image, { like: floorMap, strength: 3, rough: [0.45, 0.85] }) : {};
+  const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, D), std('#ffffff', { map: floorMap, roughness: 1, ...fpbr }));
   floorMesh.rotation.x = -Math.PI / 2;
   floorMesh.receiveShadow = true;
   floorMesh.userData.floor = true;
@@ -86,6 +89,8 @@ export function shell({ group, R, floor, floorMap, wallColor, lowColor, ceilColo
       f.position.set(x, yc, z); f.rotation.y = ry;
       for (const [fw, fh, fx, fy] of [[WIN.w + 0.1, 0.08, 0, hh / 2], [WIN.w + 0.1, 0.08, 0, -hh / 2], [0.08, hh + 0.1, WIN.w / 2, 0], [0.08, hh + 0.1, -WIN.w / 2, 0], [0.05, hh, 0, 0]]) f.add(at(box(fw, fh, 0.06, wood), fx, fy, 0.03));
       f.add(at(box(WIN.w + 0.2, 0.06, 0.22, wood), 0, -hh / 2 - 0.04, 0.1));
+      // a dusty shaft of daylight slanting in through the glass, down to the floor
+      f.add(lightShaft(WIN.w * 0.92, hh * 0.92, { len: Math.min(5, D * 0.6) }));
       group.add(f);
     }
   }
@@ -124,7 +129,7 @@ export function plant(group, colliders, x, z, s = 1) {
 // A pendant lamp hanging from the ceiling, with its light.
 export function pendant(group, R, x, z, { color = '#fff1d6', light = '#ffd9a6', intensity = 2.4, drop = 0.8 } = {}) {
   group.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, drop, 6), std('#333')), x, R.h - drop / 2, z));
-  const shadeM = std(color, { emissive: light, emissiveIntensity: 0.5, side: THREE.DoubleSide });
+  const shadeM = translucent(color, { glow: light }); // the light shows through the shade (gfx.js)
   group.add(at(new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.22, 24, 1, true), shadeM), x, R.h - drop - 0.08, z));
   const l = new THREE.PointLight(light, intensity, 7, 1.6);
   l.position.set(x, R.h - drop - 0.25, z);

@@ -78,7 +78,7 @@ function cleanPrefs(p) {
     out.sound.muted = !!p.sound.muted;
   }
   if (typeof p.favouriteSeat === 'string') out.favouriteSeat = p.favouriteSeat.slice(0, 24);
-  if (typeof p.quality === 'string' && ['high', 'balanced', 'gentle'].includes(p.quality)) out.quality = p.quality;
+  if (typeof p.quality === 'string' && ['cinematic', 'high', 'balanced', 'gentle'].includes(p.quality)) out.quality = p.quality;
   if (typeof p.toured === 'boolean') out.toured = p.toured; // has had the welcome tour
   // where you were last, so the café opens there next time
   if (p.place && typeof p.place === 'object' && groups.ROOM_RE.test(p.place.room) && p.place.room.length <= 24) {

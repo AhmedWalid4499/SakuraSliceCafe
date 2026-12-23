@@ -9,6 +9,9 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+import * as gfx from './gfx.js';
 import { buildWorld, ROOM, STAIRS, noFog } from './world.js';
 import { mapX, mapZ } from './layout.mjs';
 import { currentWeather, WEATHER } from './weather.js';
@@ -153,21 +156,31 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// soft shadows that sharpen where things touch (PCSS — gfx.js), before any shader is made
+gfx.installSoftShadows();
 
 function applyQuality(q) {
   state.quality = q;
   const dpr = window.devicePixelRatio || 1;
   renderer.setPixelRatio(q === 'gentle' ? 1 : q === 'balanced' ? Math.min(dpr, 1.5) : Math.min(dpr, 2));
   renderer.shadowMap.enabled = q !== 'gentle';
-  world.scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
-  post.on = q === 'high' && post.ok;
+  // the sharpest settings: soft-edged shadows (PCSS, patched into PCF — gfx.js)
+  renderer.shadowMap.type = q === 'high' || q === 'cinematic' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  world.scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); });
+  gfx.setQuality(q);
+  post.on = (q === 'high' || q === 'cinematic') && post.ok;
+  if (post.bokeh) post.bokeh.enabled = q === 'cinematic';
+  if (post.grade) {
+    const u = post.grade.uniforms, cine = q === 'cinematic';
+    u.uVignette.value = cine ? 0.42 : 0.3; u.uGrain.value = cine ? 0.05 : 0.03; u.uFringe.value = cine ? 0.0018 : 0.0011;
+  }
   resize();
 }
 
 // On the sharpest setting the picture gets the touches a camera would give
 // it: soft shadows where things meet (ambient occlusion — under the tables,
 // in the corners, where a cup sits) and a gentle glow off the lamps.
-const post = { on: false, ok: true, composer: null, ao: null };
+const post = { on: false, ok: true, composer: null, ao: null, bokeh: null, grade: null };
 function makePost() {
   try {
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
@@ -187,10 +200,19 @@ function makePost() {
       });
     };
     composer.addPass(ao);
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.16, 0.45, 0.92));
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.18, 0.5, 0.9));
+    // the Cinematic setting: a shallow depth of field, focused on you
+    const bokeh = new BokehPass(world.scene, camera, { focus: 4, aperture: 0.0016, maxblur: 0.006 });
+    bokeh.enabled = false;
+    composer.addPass(bokeh);
     composer.addPass(new OutputPass());
+    // the finish: a colour grade, a vignette, a little grain and lens fringing (gfx.js)
+    const grade = new ShaderPass(gfx.CinematicShader);
+    composer.addPass(grade);
     post.composer = composer;
     post.ao = ao;
+    post.bokeh = bokeh;
+    post.grade = grade;
   } catch (e) {
     console.warn('post-processing unavailable', e);
     post.ok = false;
@@ -222,6 +244,7 @@ function resize() {
   renderer.setSize(w, h, false);
   tvLayer.setSize(w, h);
   if (post.composer) { post.composer.setPixelRatio(renderer.getPixelRatio()); post.composer.setSize(w, h); }
+  if (post.grade) post.grade.uniforms.uRes.value.set(w, h);
   camera.aspect = w / h;
   camera.fov = w < 640 ? 65 : 55;
   camera.updateProjectionMatrix();
@@ -2129,7 +2152,7 @@ function buildMixer() {
   $('muteBtn').textContent = sound.muted ? 'Turn the sound back on' : 'Mute everything';
   const q = $('optQuality');
   q.replaceChildren();
-  for (const [id, name] of [['high', 'Sharpest'], ['balanced', 'Balanced'], ['gentle', 'Gentle on battery']]) {
+  for (const [id, name] of [['cinematic', 'Cinematic 🎬'], ['high', 'Sharpest'], ['balanced', 'Balanced'], ['gentle', 'Gentle on battery']]) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'chip' + (state.quality === id ? ' on' : '');
@@ -5883,7 +5906,7 @@ function watchSpeed(realDt) {
   perf.slow = fps < 30 ? perf.slow + 1 : 0;
   if (perf.slow < 2) return;
   perf.slow = 0;
-  applyQuality(state.quality === 'high' ? 'balanced' : 'gentle');
+  applyQuality(state.quality === 'cinematic' ? 'high' : state.quality === 'high' ? 'balanced' : 'gentle');
   toast('🌸 The picture is a little gentler now, so the café stays smooth. (You can change it in 🔊.)');
 }
 
@@ -5970,6 +5993,9 @@ function frame() {
     camera.lookAt(0, 1.3, -2.8);
   }
   if (preview) preview.frame(dt);
+  gfx.update(dt);
+  if (post.grade) post.grade.uniforms.uTime.value = t;
+  if (post.bokeh && post.bokeh.enabled && player.av) post.bokeh.uniforms.focus.value = camera.position.distanceTo(player.pos) + 0.3;
   // (the softer, glowier picture can't show a film through a screen, so it rests while one is on)
   if (post.on && !tvLayer.active) post.composer.render(dt);
   else renderer.render(scene, camera);
@@ -6512,7 +6538,7 @@ function openStories2() {
 }
 $('talkStory').onclick = openStories2;
 $('storyStop').onclick = () => { if (confirm('Stop the story? You can start it again any time.')) stories.stop(); };
-if (new URLSearchParams(location.search).has('debug')) window.__cafe = { games, tour, invite, takePhoto, openShare, player, cam, state, world, camera, staff, goToRoom, openCommonTV, openPiano, openGuitar, goSit, openKoshari, toggleBalconyDoor, radio, post, openShelf, openBook, openPhoto, regulars, sound, openEvents, openSpecials, calendar, refreshBoards, refreshEvents, get arcade() { return arcade; }, openAuthorShelf, openWriting, openCinema, openMenu, standUp, openBaking, openStretch, openPaint, startMachine, openAhwa, playRecords, setMovie, openTent, openTea, openStory, openLetter, openPostHole, takeSteam, openRecorder, openScope, openEscape, startEscape, openStories, openSprint, openBBCounter, openBlindDate, openBrowse, openPottery, openPots, openFlowerShop, openPet, openParty, findPumpkin, cutCake, throwConfetti, openHand, stories, openStories2, doMove };
+if (new URLSearchParams(location.search).has('debug')) window.__cafe = { games, tour, invite, takePhoto, openShare, player, cam, state, world, camera, staff, goToRoom, openCommonTV, openPiano, openGuitar, goSit, openKoshari, toggleBalconyDoor, radio, post, openShelf, openBook, openPhoto, regulars, sound, openEvents, openSpecials, calendar, refreshBoards, refreshEvents, get arcade() { return arcade; }, openAuthorShelf, openWriting, openCinema, openMenu, standUp, openBaking, openStretch, openPaint, startMachine, openAhwa, playRecords, setMovie, openTent, openTea, openStory, openLetter, openPostHole, takeSteam, openRecorder, openScope, openEscape, startEscape, openStories, openSprint, openBBCounter, openBlindDate, openBrowse, openPottery, openPots, openFlowerShop, openPet, openParty, findPumpkin, cutCake, throwConfetti, openHand, stories, openStories2, doMove, applyQuality, gfx, refreshWeather };
 
 // ───────────────────────────────────────── start
 

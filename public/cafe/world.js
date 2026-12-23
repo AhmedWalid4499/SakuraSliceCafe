@@ -30,6 +30,8 @@ import { buildOnsen } from './onsen.js';
 import { buildPetCafe } from './petcafe.js';
 import { buildParty } from './party.js';
 import { buildWindowView } from './windowview.js';
+import { pbrMaps, shaftMesh, setDaylight as gfxDaylight } from './gfx.js';
+import { growTree, cityGrammar } from './procedural.js';
 import { buildGameRoom } from './gameroom.js';
 import { buildLibrary } from './library.js';
 import { buildCinema } from './cinema.js';
@@ -186,7 +188,9 @@ function surface(size, draw, repeat) {
   map.anisotropy = 8;
   const bump = map.clone();
   bump.colorSpace = THREE.NoColorSpace;
-  return { map, bump };
+  // PBR: normal and roughness maps from the same drawing (gfx.js)
+  const { normalMap, roughnessMap } = pbrMaps(c, { like: map });
+  return { map, bump, normalMap, roughnessMap };
 }
 function plasterSurface() {
   return surface(512, (ctx, s) => {
@@ -427,7 +431,7 @@ export function buildWorld(renderer) {
 
   // ── materials
   const plasterS = plasterSurface(), woodS = woodSurface(), fabricS = fabricSurface();
-  const tex = (S, bumpScale) => ({ map: S.map, bumpMap: S.bump, bumpScale });
+  const tex = (S, bumpScale) => ({ map: S.map, normalMap: S.normalMap, normalScale: new THREE.Vector2(0.35 + bumpScale * 0.35, 0.35 + bumpScale * 0.35), roughnessMap: S.roughnessMap });
   const M = {
     plaster: std(COLORS.plaster, { roughness: 0.95, ...tex(plasterS, 1.2) }),
     sage: std(COLORS.sage, { roughness: 0.88, ...tex(plasterS, 1.0) }),
@@ -2441,7 +2445,10 @@ export function buildWorld(renderer) {
     mesh.frustumCulled = false;
     mesh.renderOrder = 1;
     root.add(fixed(mesh));
-    return { ...w, mesh };
+    // …and the shaft of light itself, through the dusty air, from the glass to that patch
+    const shaft = shaftMesh({ color: '#ffe0a8', amount: 0.13, managed: true });
+    root.add(fixed(shaft));
+    return { ...w, mesh, shaft };
   });
   function lightWindows(sunDir, strength, color) {
     // sunDir: from the room towards the sun
@@ -2451,7 +2458,19 @@ export function buildWorld(renderer) {
       const ok = L.y < -0.05 && into > 0.08;
       const k = ok ? strength * Math.min(1, into * 1.6) * Math.min(1, -L.y * 4) : 0;
       w.mesh.visible = k > 0.01;
-      if (!w.mesh.visible) continue;
+      w.shaft.material.uniforms.uAmount.value = w.shaft.material.userData.base * k * 1.4;
+      w.shaft.material.uniforms.uColor.value.copy(color);
+      if (!w.mesh.visible) { w.shaft.material.uniforms.uAmount.value = 0; continue; }
+      // the shaft: each corner of the box sits on the glass (z 0) or on the floor (z 1)
+      const sp = w.shaft.geometry.attributes.position, sl = w.shaft.geometry.attributes.aL;
+      for (let i = 0; i < sp.count; i++) {
+        const u = w.a + (sl.getX(i) + 0.5) * (w.b - w.a), y = 1.0 + (sl.getY(i) + 0.5) * 2.0, z = sl.getZ(i);
+        const t = Math.min(14, y / -L.y) * z;
+        const px = w.wall === 'front' ? u : ROOM.minX, pz = w.wall === 'front' ? ROOM.maxZ : u;
+        sp.setXYZ(i, px + L.x * t, y + L.y * t + 0.01, pz + L.z * t);
+      }
+      sp.needsUpdate = true;
+      w.shaft.geometry.computeVertexNormals();
       w.mesh.material.opacity = 0.42 * k;
       w.mesh.material.color.copy(color);
       const pos = w.mesh.geometry.attributes.position;
@@ -3021,6 +3040,7 @@ export function buildWorld(renderer) {
     for (const h of [hall, hall2]) if (h) h.lights.forEach(l => { l.intensity = 2.4 + night * 2.2; });
     outside.setSky(hour, day, dusk, night);
     windowView.setSky(day, dusk, night);
+    gfxDaylight(day);
     return { day, night, open };
   }
   let baseHemi = 0.9;
@@ -3897,7 +3917,15 @@ function buildCairo(world, { kosharyFloor, ahwaFloor, feluccaFloor } = {}) {
   for (let x = -16; x <= 16; x += 8) { streetLamp(x, lz, 0, 1); if (!inKitchen(x, -lz)) streetLamp(x + 0.01, -lz, 0, -1); }
   for (const z of [-8, 0, 8]) { streetLamp(lx, z, 1, 0); streetLamp(-lx, z, -1, 0); }
   for (let x = -12; x <= 12; x += 8) { palm(x, lz - 0.2, 7 + r() * 2); if (!inKitchen(x, -lz + 0.2)) palm(x, -lz + 0.2, 7 + r() * 2); }
-  for (const z of [-12, -4, 4, 12]) { palm(lx - 0.2, z, 7 + r() * 2); palm(-lx + 0.2, z, 7 + r() * 2); }
+  // palms down the east side; down the west, ficus trees like the ones that
+  // shade half of Cairo's pavements — grown by space colonisation (procedural.js)
+  for (const z of [-12, -4, 4, 12]) palm(lx - 0.2, z, 7 + r() * 2);
+  [-12, -4, 4, 12].forEach((z, i) => {
+    const t = growTree({ seed: 31 + i * 7, height: 6.2 + r() * 1.4, crownRadius: 2.6, crownHeight: 3.4, shape: 'ellipsoid', attractors: 420 });
+    t.group.position.set(-lx + 0.2, 0, z);
+    t.group.rotation.y = r() * Math.PI * 2;
+    scene.add(t.group);
+  });
 
 
   // ── Cairo's time and weather, out on the pavement: a street clock you can
@@ -4238,20 +4266,22 @@ function buildCairo(world, { kosharyFloor, ahwaFloor, feluccaFloor } = {}) {
   }
   ['n', 's', 'w', 'e'].forEach(row);
 
-  // further out, the rest of the city: lower and hazier
-  const farM = sand.map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
-  for (let i = 0; i < 70; i++) {
-    const a = r() * Math.PI * 2, d = 45 + r() * 110;
-    const x = Math.cos(a) * d, z = Math.sin(a) * d;
-    if (z < -36 && x > -30 && x < 20 && d < 70) continue; // keep the mosque clear
-    if (x > 24 && Math.abs(z - 18) < 45) continue;         // and the view down the road to the Nile
-    if (x > NILE.corniche.x0 - 6) continue;                 // and the river itself
-    const w = 6 + r() * 12, h = 6 + r() * 22, dd = 6 + r() * 10;
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, dd), farM[Math.floor(r() * farM.length)]);
-    b.position.set(x, h / 2, z);
-    b.rotation.y = r() * Math.PI;
-    scene.add(b);
-  }
+  // further out, the rest of the city: blocks of flats built by a shape
+  // grammar — lot → building → floors → bays → window, balcony, AC unit, shutters;
+  // roofs with water tanks, dishes and rebar — all drawn instanced (procedural.js)
+  const city = cityGrammar({
+    seed: 7,
+    area: {
+      center: [0, 0], inner: 45, radius: 155, count: 70,
+      avoid: (x, z) => {
+        const d = Math.hypot(x, z);
+        return (z < -36 && x > -30 && x < 20 && d < 70)   // keep the mosque clear
+          || (x > 24 && Math.abs(z - 18) < 45)              // and the view down the road to the Nile
+          || x > NILE.corniche.x0 - 6;                      // and the river itself
+      },
+    },
+  });
+  scene.add(city.group);
 
   // ── the mosque behind the back street, and Cairo Tower far away
   const stoneM = new THREE.MeshStandardMaterial({ color: '#efe0c4', roughness: 0.9 });
@@ -4515,6 +4545,7 @@ function buildCairo(world, { kosharyFloor, ahwaFloor, feluccaFloor } = {}) {
     stars.material.opacity *= 1 - Math.min(1, wx.clouds * 0.8 + wx.fog * 0.6);
     moon.material.opacity *= 1 - Math.min(0.9, wx.clouds * 0.7 + wx.fog * 0.5);
     for (const { mat, max } of nightMats) mat.emissiveIntensity = night * max + (dusk > 0.4 ? 0.2 * max : 0);
+    city.setNight(night + (dusk > 0.4 ? 0.2 : 0));
     lampGlows.forEach(g => { g.material.opacity = night * 0.9; });
     birds.forEach(b => { b.visible = day > 0.2 && wx.birds > 0.5; });
     ground.material.color.set(night > 0.5 ? '#5e5a66' : '#cdb58f');
