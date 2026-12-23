@@ -12,6 +12,8 @@
 
 import * as THREE from 'three';
 import { std, rbox, box, at, canvasTex, doorOut } from './roomkit.js';
+import { refractiveWater, caustics } from './gfx.js';
+import { growTree } from './procedural.js';
 
 export const ONSEN = { minX: -10, maxX: 10, minZ: -8, maxZ: 8, h: 9 };
 const R = ONSEN;
@@ -108,6 +110,10 @@ export function buildOnsen({ floor, makeSign, animate }) {
     for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) - p.x + p.rx) / (p.rx * 2), (pos.getY(i) + p.z + p.rz) / (p.rz * 2));
     water.rotation.x = -Math.PI / 2; water.position.y = WATER_Y; group.add(water);
     clickable(water, { kind: 'onsen-soak', label: 'The hot spring — slip in and soak ♨️' });
+    // real water on the higher settings (milky green, soft caustics below — gfx.js)
+    const deep = refractiveWater(new THREE.ShapeGeometry(sh), water, { color: '#c6ecdc', scale: 2, speed: 0.015 });
+    group.add(deep); clickable(deep, { kind: 'onsen-soak', label: 'The hot spring — slip in and soak ♨️' });
+    group.add(at(caustics(0, 0, { strength: 0.35, color: '#fff3d8', scale: 1.3, geometry: new THREE.ShapeGeometry(sh) }), 0, -DEPTH + 0.02, 0));
     const bottom = new THREE.Mesh(new THREE.ShapeGeometry(sh), basinM); bottom.rotation.x = -Math.PI / 2; bottom.position.y = -DEPTH; group.add(bottom);
     // the sides: a band of stone round the edge
     const pts = ellipse(p);
@@ -235,19 +241,12 @@ export function buildOnsen({ floor, makeSign, animate }) {
   // ── the sakura tree in the north-west corner, petals drifting down
   const TX = -7.6, TZ = -5.6;
   {
-    const bark = std('#5a3a2a', { roughness: 0.95 });
-    const trunk = at(cyl(0.16, 0.26, 2.2, bark, 10), TX, 1.1, TZ); trunk.rotation.z = 0.12; group.add(trunk);
-    const limbs = [[0.9, 2.4, 0.3, 0.9], [-0.6, 2.6, -0.2, -0.7], [0.2, 2.8, 0.7, 0.2], [0.4, 2.5, -0.7, 0.5]];
-    for (const [dx, y, dz, rz] of limbs) { const b = at(cyl(0.06, 0.1, 1.4, bark, 8), TX + dx * 0.5, y - 0.3, TZ + dz * 0.5); b.rotation.set(dz * 0.8, 0, -rz); group.add(b); }
-    const pinks = ['#f7c6d4', '#f2b0c4', '#fbd9e3', '#eea0b8'];
+    // grown, branch by branch, towards the light (space colonisation — procedural.js)
+    const tree = growTree({ seed: 41, height: 4.6, crownRadius: 2.6, crownHeight: 2.2, shape: 'umbrella', attractors: 400, blossom: true, bark: '#4e3428' });
+    tree.group.position.set(TX, 0, TZ);
+    group.add(tree.group);
     const r = rnd(41);
-    for (let i = 0; i < 26; i++) {
-      const c = ball(0.42 + r() * 0.32, std(pinks[i % 4], { roughness: 0.9 }), 12);
-      const a = r() * Math.PI * 2, d = r() * 1.5;
-      c.position.set(TX + Math.cos(a) * d + 0.2, 2.9 + r() * 1.0 - d * 0.25, TZ + Math.sin(a) * d * 0.9 + 0.2);
-      c.scale.y = 0.78; group.add(c);
-      if (i % 3 === 0) capOn(c.position.x, c.position.y + c.scale.x * 0.35, c.position.z, 0.3, 1, 1);
-    }
+    for (let i = 0; i < 8; i++) { const a = i * 0.8; capOn(TX + Math.cos(a) * 1.6, 3.6 + (i % 3) * 0.2, TZ + Math.sin(a) * 1.4, 0.32, 1, 1); }
     colliders.push({ type: 'circle', fixed: true, x: TX, z: TZ, r: 0.45 });
     // petals: little pink flakes, falling and drifting across the garden
     const petalM = new THREE.MeshBasicMaterial({ color: '#f7b8cc', side: THREE.DoubleSide, transparent: true, opacity: 0.95 });
@@ -397,7 +396,8 @@ export function buildOnsen({ floor, makeSign, animate }) {
 
   let winter = false;
   return {
-    lights, bounds: R, soak,
+    // (the camera keeps a little inside the bamboo fence)
+    lights, bounds: { ...R, minX: R.minX + 0.7, maxX: R.maxX - 0.7, minZ: R.minZ + 0.7, maxZ: R.maxZ - 0.7 }, soak,
     arrival: { x: 0, z: R.maxZ - 1.3, ry: Math.PI },
     // winter: snow on everything, flakes falling, and the snow monkeys come
     setWinter(on) { winter = !!on; snow.visible = winter; monkeys.visible = winter; },

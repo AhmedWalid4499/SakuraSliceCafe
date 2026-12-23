@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { std, rbox, box, at, canvasTex } from './roomkit.js';
+import { refractiveWater, caustics } from './gfx.js';
 
 export const POOL = { minX: -11, maxX: 11, minZ: -8, maxZ: 8, h: 12 };
 const R = POOL;
@@ -53,8 +54,11 @@ export function buildPool({ floor, makeSign, animate }) {
     const deck = new THREE.Mesh(geo, std('#ffffff', { map: tileTex(), roughness: 0.6 }));
     deck.rotation.x = -Math.PI / 2; deck.receiveShadow = true; deck.userData.floor = true;
     group.add(deck); floor.floorMesh = deck;
-    // under it, the building: a slab, so the terrace isn't floating
-    group.add(at(box(W, 0.6, D, std('#e3d4c0', { roughness: 0.9 })), 0, -0.31, 0));
+    // under it, the building: a slab, so the terrace isn't floating — with the
+    // pool cut out of it, so it doesn't cover the water (it used to)
+    const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 1.6, bevelEnabled: false }), std('#e3d4c0', { roughness: 0.9 }));
+    slab.rotation.x = -Math.PI / 2; slab.position.y = -1.61; // (turned like the deck; 1.6 m deep, up to just under it)
+    group.add(slab);
   }
   // ── the pool: tiled walls and floor, the water, the lights in it
   const waterMap = waterTex();
@@ -67,6 +71,12 @@ export function buildPool({ floor, makeSign, animate }) {
     const water = at(new THREE.Mesh(new THREE.PlaneGeometry(bw, bd), waterM), bcx, -0.12, bcz);
     water.rotation.x = -Math.PI / 2; group.add(water);
     clickable(water, { kind: 'pool-swim', label: 'The pool — jump in and swim 🏊' });
+    // on the higher settings: real water — the tiles and the swimmers bend
+    // under it, the sky shines off it — and the dancing caustic light on the
+    // floor and walls of the pool (gfx.js)
+    const deep = refractiveWater(new THREE.PlaneGeometry(bw, bd), water, { color: '#b4ecff', scale: 5, speed: 0.02 });
+    group.add(deep); clickable(deep, { kind: 'pool-swim', label: 'The pool — jump in and swim 🏊' });
+    group.add(at(caustics(bw - 0.1, bd - 0.1, { strength: 0.9 }), bcx, -BASIN.depth + 0.03, bcz));
     for (let i = 0; i < 5; i++) { const l = at(new THREE.Mesh(new THREE.CircleGeometry(0.12, 16), new THREE.MeshBasicMaterial({ color: '#dff6ff' })), BASIN.minX + 1.2 + i * 2.4, -0.6, BASIN.maxZ - 0.03); l.rotation.y = Math.PI; group.add(l); }
     const glow = new THREE.PointLight('#7fd8ff', 2.0, 10, 1.4); glow.position.set(bcx, -0.6, bcz); group.add(glow);
     // the steps down in, at the east end, and a ladder at the west
