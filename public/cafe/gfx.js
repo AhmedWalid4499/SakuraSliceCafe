@@ -162,9 +162,18 @@ export function refractiveWater(geometry, plain, { color = '#9fe0ff', scale = 3,
   // keep the sun's glints on the ripples within a sane range: a pixel a hundred
   // times brighter than white turns into coloured flecks in the bloom and the
   // lens fringing
+  // Keep what the water reflects and lets through sane: the sun's disc in the
+  // reflected sky can overflow the half-float buffers to infinity, and
+  // infinity × 0 is NaN — which bloom and the grade then smear into coloured
+  // flecks. So each sample is made finite (NaN → 0) and capped, and so is the result.
   w.material.onBeforeCompile = sh => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <tonemapping_fragment>', 'gl_FragColor.rgb = min( gl_FragColor.rgb, vec3( 2.2 ) );\n#include <tonemapping_fragment>');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'vec4 waterSafe( vec4 c ) { c.rgb = mix( c.rgb, vec3( 0.0 ), vec3( any( isnan( c.rgb ) ) ) ); return vec4( clamp( c.rgb, 0.0, 2.2 ), 1.0 ); }\nvoid main() {')
+      .replace('vec4 reflectColor = texture2D( tReflectionMap, vec2( 1.0 - uv.x, uv.y ) );', 'vec4 reflectColor = waterSafe( texture2D( tReflectionMap, vec2( 1.0 - uv.x, uv.y ) ) );')
+      .replace('vec4 refractColor = texture2D( tRefractionMap, uv );', 'vec4 refractColor = waterSafe( texture2D( tRefractionMap, uv ) );')
+      .replace('#include <tonemapping_fragment>', 'gl_FragColor = waterSafe( gl_FragColor );\n#include <tonemapping_fragment>');
   };
+  w.material.customProgramCacheKey = () => 'cafe-water';
   if (plain) { w.position.copy(plain.position); w.position.y += 0.003; w.userData = plain.userData; }
   w.renderOrder = 2;
   registry.waters.push({ w, plain });

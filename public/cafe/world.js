@@ -31,7 +31,7 @@ import { buildPetCafe } from './petcafe.js';
 import { buildParty } from './party.js';
 import { buildWindowView } from './windowview.js';
 import { pbrMaps, shaftMesh, setDaylight as gfxDaylight } from './gfx.js';
-import { growTree, cityGrammar } from './procedural.js';
+import { growTree, cityGrammar, makeSakura, blossomSprays } from './procedural.js';
 import { buildGameRoom } from './gameroom.js';
 import { buildLibrary } from './library.js';
 import { buildCinema } from './cinema.js';
@@ -1146,30 +1146,10 @@ export function buildWorld(renderer) {
     const planter = rbox(1.2, 0.5, 1.2, 0.1, M.woodDark);
     planter.position.y = 0.25;
     g.add(planter);
-    const barkM = std('#5d4232', { roughness: 0.95 });
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.4, 0), new THREE.Vector3(0.1, 1.2, 0.05), new THREE.Vector3(-0.05, 1.9, 0), new THREE.Vector3(0.1, 2.5, -0.05),
-    ]);
-    const trunk = shadowy(new THREE.Mesh(new THREE.TubeGeometry(curve, 32, 0.09, 16), barkM));
-    g.add(trunk);
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2;
-      const c = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, 1.6 + i * 0.12, 0),
-        new THREE.Vector3(Math.cos(a) * 0.5, 2.1 + i * 0.08, Math.sin(a) * 0.5),
-        new THREE.Vector3(Math.cos(a) * 0.95, 2.4, Math.sin(a) * 0.95),
-      ]);
-      g.add(shadowy(new THREE.Mesh(new THREE.TubeGeometry(c, 16, 0.035, 10), barkM)));
-    }
-    const blossomM = [std('#f7c9d5', { roughness: 0.9 }), std('#f2a7bb', { roughness: 0.9 }), std('#fde8ef', { roughness: 0.9 })];
-    const r = rand(5);
-    for (let i = 0; i < 26; i++) {
-      const a = r() * Math.PI * 2;
-      const d = 0.3 + r() * 0.85;
-      const b = shadowy(new THREE.Mesh(new THREE.IcosahedronGeometry(0.28 + r() * 0.2, 3), blossomM[i % 3]));
-      b.position.set(Math.cos(a) * d, 2.35 + r() * 0.6, Math.sin(a) * d);
-      g.add(b);
-    }
+    // grown into a cherry tree's shape, in full blossom (procedural.js)
+    const sakura = makeSakura({ seed: 5, height: 3.55, spread: 0.7 });
+    sakura.group.position.y = 0.48; // (it grows out of the planter's soil)
+    g.add(sakura.group);
     g.position.set(tree.x, 0, tree.z);
     root.add(g);
     colliders.push({ type: 'circle', x: tree.x, z: tree.z, r: 0.8 });
@@ -1885,20 +1865,14 @@ export function buildWorld(renderer) {
       // blossom hanging through the slats (instanced, so it stays light)
       const r = rand(77);
       const n = 300;
-      const blossom = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.075, 1), std(COLORS.sakura, { roughness: 0.9 }), n);
-      const blossom2 = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.06, 1), std('#f6c9d4', { roughness: 0.9 }), n);
-      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
-      for (let i = 0; i < n; i++) {
-        for (const inst of [blossom, blossom2]) {
-          const edge = r() < 0.3;
-          pos.set(PX0 + r() * (PX1 - PX0), PH + 0.28 - (edge ? r() * 0.7 : r() * 0.15), PZ0 + r() * (PZ1 - PZ0));
-          if (edge) pos.z = r() < 0.5 ? PZ0 + r() * 0.3 : PZ1 - r() * 0.3;
-          sc.setScalar(0.6 + r() * 0.7);
-          inst.setMatrixAt(i, m4.compose(pos, q, sc));
-        }
+      // (sprays of real blossom, on the same cards as the trees — procedural.js)
+      const spots = [];
+      for (let i = 0; i < n * 0.6; i++) {
+        const edge = r() < 0.35;
+        const z = edge ? (r() < 0.5 ? PZ0 + r() * 0.3 : PZ1 - r() * 0.3) : PZ0 + r() * (PZ1 - PZ0);
+        spots.push([PX0 + r() * (PX1 - PX0), PH + 0.3 - (edge ? r() * 0.45 : r() * 0.12), z]);
       }
-      blossom.castShadow = blossom2.castShadow = true;
-      root.add(blossom, blossom2);
+      root.add(blossomSprays(spots, { seed: 77, size: 0.55 }));
       // string lights along the beams
       const bulbM = new THREE.MeshBasicMaterial({ color: '#ffe2b0' });
       const bgeo = new THREE.SphereGeometry(0.04, 12, 12);
@@ -2025,15 +1999,10 @@ export function buildWorld(renderer) {
       planter.position.set(x, 0.3, z);
       const soil = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.04, 1.6), std('#5a3d2a', { roughness: 1 }));
       soil.position.set(x, 0.6, z);
-      const trunk = shadowy(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 2.0, 12), std('#6b4a32', { roughness: 0.9 })));
-      trunk.position.set(x, 1.6, z);
-      root.add(planter, soil, trunk);
-      const r = rand(5);
-      for (let i = 0; i < 9; i++) {
-        const c = shadowy(new THREE.Mesh(new THREE.IcosahedronGeometry(0.55 + r() * 0.3, 2), std(i % 3 ? COLORS.sakura : '#f6c9d4', { roughness: 0.9 })));
-        c.position.set(x + (r() - 0.5) * 1.6, 2.6 + r() * 0.8, z + (r() - 0.5) * 1.6);
-        root.add(c);
-      }
+      root.add(planter, soil);
+      const sakura = makeSakura({ seed: 9, height: 4.0, spread: 0.85 }); // (procedural.js)
+      sakura.group.position.set(x, 0.62, z);
+      root.add(sakura.group);
       colliders.push({ type: 'box', fixed: true, minX: x - 0.95, maxX: x + 0.95, minZ: z - 0.95, maxZ: z + 0.95 });
       // a ring seat round the planter
       const ring = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.05, 2.1), M.woodLight);
