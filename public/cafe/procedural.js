@@ -115,30 +115,81 @@ function barkMaps(color, seed) {
   }, { size: 128, colors: ['#' + dark.getHexString(), '#' + light.getHexString()], normalStrength: 3, roughness: [0.75, 1], repeat: [1, 3], seed });
 }
 
+// Cherry blossom, drawn the way it grows: clusters of five-petalled flowers on
+// short stalks, each petal with the little notch at its tip, white at the
+// heart shading to pink at the edge, a deep pink eye and a ring of stamens —
+// and a few closed buds, darker pink. (256 px, mipmapped: it's seen close up.)
+function blossomSprite(seed) {
+  const S = 256;
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  const r = rng(seed);
+  const petal = (x, y, a, len, wid) => {
+    // a rounded petal with a notch in its tip
+    g.save(); g.translate(x, y); g.rotate(a);
+    const grad = g.createLinearGradient(0, 0, len, 0);
+    grad.addColorStop(0, '#fffafb'); grad.addColorStop(0.55, '#fde3ea'); grad.addColorStop(1, '#f5b3c6');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.bezierCurveTo(len * 0.25, -wid, len * 0.85, -wid * 1.05, len, -wid * 0.32);
+    g.lineTo(len * 0.86, 0); // the notch
+    g.lineTo(len, wid * 0.32);
+    g.bezierCurveTo(len * 0.85, wid * 1.05, len * 0.25, wid, 0, 0);
+    g.fill();
+    g.strokeStyle = 'rgba(214,120,150,0.25)'; g.lineWidth = 0.8;
+    g.beginPath(); g.moveTo(len * 0.15, 0); g.lineTo(len * 0.75, 0); g.stroke(); // a faint vein
+    g.restore();
+  };
+  const flower = (x, y, sz, tilt) => {
+    const a0 = r() * Math.PI * 2, squash = 1 - tilt * 0.45;
+    g.save(); g.translate(x, y); g.scale(1, squash); g.translate(-x, -y);
+    for (let k = 0; k < 5; k++) petal(x, y, a0 + k * Math.PI * 2 / 5 + (r() - 0.5) * 0.15, sz, sz * 0.62);
+    // the eye: deep pink, then the stamens with their pale yellow tips
+    const eye = g.createRadialGradient(x, y, 0, x, y, sz * 0.32);
+    eye.addColorStop(0, '#c2456e'); eye.addColorStop(1, 'rgba(232,140,170,0)');
+    g.fillStyle = eye; g.beginPath(); g.arc(x, y, sz * 0.32, 0, Math.PI * 2); g.fill();
+    for (let k = 0; k < 9; k++) {
+      const a = r() * Math.PI * 2, l = sz * (0.22 + r() * 0.12);
+      g.strokeStyle = 'rgba(200,90,120,0.7)'; g.lineWidth = 0.8;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+      g.fillStyle = '#f3dc9a'; g.beginPath(); g.arc(x + Math.cos(a) * l, y + Math.sin(a) * l, 1.3, 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
+  };
+  // clusters of three to five flowers on short stalks, with a bud or two
+  for (let cl = 0; cl < 9; cl++) {
+    const cx = 40 + r() * (S - 80), cy = 40 + r() * (S - 80);
+    const n = 3 + Math.floor(r() * 3);
+    for (let k = 0; k < n; k++) {
+      const a = r() * Math.PI * 2, d = 10 + r() * 16;
+      const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
+      g.strokeStyle = '#7a4a3a'; g.lineWidth = 1.4;
+      g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke();
+      if (r() < 0.18) { // a bud
+        g.fillStyle = '#e46b92'; g.beginPath(); g.ellipse(x, y, 4, 6.5, a, 0, Math.PI * 2); g.fill();
+      } else flower(x, y, 11 + r() * 6, r() * 0.6);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
 // a sprite of a few leaves (or blossoms) on a twig, for the crossed cards
 function foliageSprite(kind, seed) {
+  if (kind === 'blossom') return blossomSprite(seed);
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d');
   const r = rng(seed);
-  if (kind === 'blossom') {
-    for (let i = 0; i < 16; i++) {
-      const x = 18 + r() * 92, y = 18 + r() * 92, s = 9 + r() * 8;
-      for (let k = 0; k < 5; k++) {
-        const a = k * Math.PI * 2 / 5 + r();
-        g.fillStyle = `hsl(${340 + r() * 12}, ${60 + r() * 25}%, ${82 + r() * 10}%)`;
-        g.beginPath(); g.ellipse(x + Math.cos(a) * s * 0.55, y + Math.sin(a) * s * 0.55, s * 0.55, s * 0.36, a, 0, Math.PI * 2); g.fill();
-      }
-      g.fillStyle = '#d4678a'; g.beginPath(); g.arc(x, y, 2.2, 0, Math.PI * 2); g.fill();
-    }
-  } else {
-    for (let i = 0; i < 22; i++) {
-      const x = 14 + r() * 100, y = 14 + r() * 100, a = r() * Math.PI * 2, s = 9 + r() * 9;
-      const l = 38 + r() * 28;
-      g.fillStyle = `hsl(${95 + r() * 25}, ${35 + r() * 20}%, ${l}%)`;
-      g.beginPath(); g.ellipse(x, y, s, s * 0.45, a, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 1;
-      g.beginPath(); g.moveTo(x - Math.cos(a) * s, y - Math.sin(a) * s); g.lineTo(x + Math.cos(a) * s, y + Math.sin(a) * s); g.stroke();
-    }
+  for (let i = 0; i < 22; i++) {
+    const x = 14 + r() * 100, y = 14 + r() * 100, a = r() * Math.PI * 2, s = 9 + r() * 9;
+    const l = 38 + r() * 28;
+    g.fillStyle = `hsl(${95 + r() * 25}, ${35 + r() * 20}%, ${l}%)`;
+    g.beginPath(); g.ellipse(x, y, s, s * 0.45, a, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x - Math.cos(a) * s, y - Math.sin(a) * s); g.lineTo(x + Math.cos(a) * s, y + Math.sin(a) * s); g.stroke();
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -183,6 +234,14 @@ export function growTree({
     const x = (r() * 2 - 1), y = (r() * 2 - 1), z = (r() * 2 - 1);
     if (x * x + y * y + z * z > 1) continue;
     if (shape === 'dome' && y < -0.35) continue;
+    if (shape === 'sakura') {
+      // a broad, soft dome that starts low; the blossom is on the outside of
+      // a cherry tree, so the points crowd towards the crown's skin
+      if (y < -0.45) continue;
+      if (Math.hypot(x, y, z) < 0.55 && r() < 0.75) continue;
+      pts.push([x * crownRadius, cy + y * crownHeight * 0.5 - Math.max(0, Math.hypot(x, z) - 0.6) * crownHeight * 0.25, z * crownRadius]); // (and droops a little at the rim)
+      continue;
+    }
     if (shape === 'umbrella') {
       // a wide, flat-topped spread, most of it up near the top
       if (y < -0.1 || r() > 0.35 + y * 0.9) continue;
@@ -329,7 +388,46 @@ export function growTree({
   }
   leaves.castShadow = true; leaves.receiveShadow = true;
   group.add(leaves);
-  return { group, branches, leaves, stats: { nodes: N, segments: N - 1, leaves: count, growMs: Math.round(growMs) } };
+  return { group, branches, leaves, stats: { nodes: N, segments: N - 1, leaves: count, growMs: Math.round(growMs), footRadius: Math.max(rad[0], 0.006) } };
+}
+
+// A cherry tree: grown by space colonisation into a sakura's shape — a short,
+// sturdy trunk with a flared foot that splits low into spreading limbs, under a
+// broad dome of blossom. `height` is the top of the crown.
+export function makeSakura({ seed = 7, height = 4.2, spread = 1, attractors = 520, leafSize } = {}) {
+  const t = growTree({
+    seed, height, crownRadius: height * 0.62 * spread, crownHeight: height * 0.72, shape: 'sakura',
+    attractors, influence: height * 0.36, kill: height * 0.085, step: height * 0.055, up: 0.05,
+    blossom: true, bark: '#7a5a4c', leafSize: leafSize || height * 0.2, leafDensity: 1.6, trunkScale: 1.5, tipRadius: 0.012 * height / 4,
+  });
+  // the flared foot of the trunk, where it meets the ground
+  const r0 = t.stats.footRadius || height * 0.05;
+  const foot = new THREE.Mesh(new THREE.CylinderGeometry(r0 * 1.05, r0 * 1.9, height * 0.12, 10), t.branches.material);
+  foot.position.y = height * 0.06; foot.castShadow = foot.receiveShadow = true;
+  t.group.add(foot);
+  return t;
+}
+
+// Sprays of blossom hanging down — through a pergola's slats, over a wall —
+// on the same crossed cards as the trees: one instanced mesh. `spots` is a list
+// of [x, y, z] (where each spray hangs from).
+export function blossomSprays(spots, { seed = 5, size = 0.45 } = {}) {
+  const r = rng(seed);
+  const sprite = shared('blossom', () => foliageSprite('blossom', 11));
+  const mat = translucent(new THREE.MeshStandardMaterial({ color: '#ffffff', map: sprite, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75 }), { transmit: 0.7, wrap: 0.4 });
+  const im = new THREE.InstancedMesh(shared('cards', crossedCards), mat, spots.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
+  const tints = ['#ffffff', '#fff0f4', '#ffe2ea', '#fbd3df'].map(x => new THREE.Color(x));
+  spots.forEach(([x, y, z], i) => {
+    const sz = size * (0.7 + r() * 0.6);
+    p.set(x, y - sz * 0.35, z);
+    e.set((r() - 0.5) * 0.5, r() * Math.PI * 2, (r() - 0.5) * 0.5); q.setFromEuler(e);
+    s.set(sz, sz * 1.25, sz);
+    im.setMatrixAt(i, m.compose(p, q, s));
+    im.setColorAt(i, c.copy(tints[Math.floor(r() * tints.length)]));
+  });
+  im.castShadow = im.receiveShadow = true;
+  return im;
 }
 
 // ───────────────────────────────────────── Cairo flats, by a shape grammar

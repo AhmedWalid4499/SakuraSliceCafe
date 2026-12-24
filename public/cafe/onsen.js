@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { std, rbox, box, at, canvasTex, doorOut } from './roomkit.js';
 import { refractiveWater, caustics } from './gfx.js';
-import { growTree } from './procedural.js';
+import { makeSakura } from './procedural.js';
 
 export const ONSEN = { minX: -10, maxX: 10, minZ: -8, maxZ: 8, h: 9 };
 const R = ONSEN;
@@ -242,7 +242,7 @@ export function buildOnsen({ floor, makeSign, animate }) {
   const TX = -7.6, TZ = -5.6;
   {
     // grown, branch by branch, towards the light (space colonisation — procedural.js)
-    const tree = growTree({ seed: 41, height: 4.6, crownRadius: 2.6, crownHeight: 2.2, shape: 'umbrella', attractors: 400, blossom: true, bark: '#4e3428' });
+    const tree = makeSakura({ seed: 41, height: 4.4, spread: 0.9 });
     tree.group.position.set(TX, 0, TZ);
     group.add(tree.group);
     const r = rnd(41);
