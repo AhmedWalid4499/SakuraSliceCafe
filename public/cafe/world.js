@@ -2446,7 +2446,7 @@ export function buildWorld(renderer) {
     mesh.renderOrder = 1;
     root.add(fixed(mesh));
     // …and the shaft of light itself, through the dusty air, from the glass to that patch
-    const shaft = shaftMesh({ color: '#ffe0a8', amount: 0.13, managed: true });
+    const shaft = shaftMesh({ color: '#ffe0a8', amount: 0.42, managed: true });
     root.add(fixed(shaft));
     return { ...w, mesh, shaft };
   });
@@ -3709,7 +3709,7 @@ function buildCairo(world, { kosharyFloor, ahwaFloor, feluccaFloor } = {}) {
     uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; varying vec3 vP;
-      void main(){ float h = vP.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(smoothstep(0.0, 0.6, h), 0.8)) : mix(horizon, bottom, smoothstep(0.0, -0.2, h));
+      void main(){ float h = vP.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(smoothstep(0.0, 0.6, h), 0.8)) : mix(horizon, bottom, smoothstep(0.0, 0.2, -h));
       gl_FragColor = vec4(c, 1.0); }`,
   }));
   scene.add(sky);
@@ -4270,7 +4270,7 @@ function buildCairo(world, { kosharyFloor, ahwaFloor, feluccaFloor } = {}) {
   // grammar — lot → building → floors → bays → window, balcony, AC unit, shutters;
   // roofs with water tanks, dishes and rebar — all drawn instanced (procedural.js)
   const city = cityGrammar({
-    seed: 7,
+    seed: 7, shadows: false, // (it's all beyond the sun's shadow area round the café)
     area: {
       center: [0, 0], inner: 45, radius: 155, count: 70,
       avoid: (x, z) => {
