@@ -169,9 +169,11 @@ function shared(key, make) { return SHARED[key] || (SHARED[key] = make()); }
 export function growTree({
   seed = 1, height = 7, crownRadius = 3, crownHeight = 4, shape = 'ellipsoid',
   attractors = 450, influence = 1.6, kill = 0.45, step = 0.3, up = 0.15,
-  bark = '#7a6450', leaf = ['#4f8a3e', '#6a9e48', '#3f7a3a', '#86ae52'], leafSize = 0.9, leafDensity = 1.0,
+  bark = '#7a6450', leaf = null, leafSize = 0.9, leafDensity = 1.0,
   blossom = false, tipRadius = 0.016, trunkScale = 1.0, leafMaterial = null, maxIterations = 160,
 } = {}) {
+  const leafGiven = !!leaf;
+  if (!leaf) leaf = ['#4f8a3e', '#6a9e48', '#3f7a3a', '#86ae52'];
   const r = rng(seed);
   const t0 = performance.now();
   // ── the attraction points, filling the crown
@@ -278,7 +280,9 @@ export function growTree({
 
   // ── the branches: one instanced tapered cylinder per segment
   const group = new THREE.Group();
-  const segGeo = shared('seg', () => { const g = new THREE.CylinderGeometry(0.8, 1, 1, 7, 1, false); g.translate(0, 0.5, 0); return g; });
+  // (straight, not tapered: in the pipe model a branch only thins where it forks,
+  // so a cone per segment would put a notch at every joint)
+  const segGeo = shared('seg', () => { const g = new THREE.CylinderGeometry(1, 1, 1, 7, 1, false); g.translate(0, 0.5, 0); return g; });
   const maps = barkMaps(bark, seed);
   const barkMat = new THREE.MeshStandardMaterial({ color: '#ffffff', map: maps.map, normalMap: maps.normalMap, roughnessMap: maps.roughnessMap, roughness: 1 });
   const branches = new THREE.InstancedMesh(segGeo, barkMat, N - 1);
@@ -308,7 +312,8 @@ export function growTree({
   const sprite = shared(blossom ? 'blossom' : 'leaf', () => foliageSprite(blossom ? 'blossom' : 'leaf', 11));
   const leafMat = leafMaterial || translucent(new THREE.MeshStandardMaterial({ color: '#ffffff', map: sprite, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75 }), { transmit: blossom ? 0.7 : 0.55, wrap: 0.4 });
   const leaves = new THREE.InstancedMesh(cards, leafMat, count);
-  const cols = (Array.isArray(leaf) ? leaf : [leaf]).map(c => new THREE.Color(c));
+  // (blossom keeps its own pinks: the green leaf tints would muddy it)
+  const cols = (blossom && !leafGiven ? ['#ffffff', '#fff0f4', '#ffe2ea', '#fbd3df'] : Array.isArray(leaf) ? leaf : [leaf]).map(c => new THREE.Color(c));
   const tint = new THREE.Color();
   const e = new THREE.Euler();
   for (let j = 0; j < count; j++) {
@@ -354,7 +359,7 @@ const AWNINGS = ['#d4678a', '#4d7a4d', '#c0763a', '#3f6a8a', '#8a4d6a', '#e2b04a
 const SHUTTERS = ['#7a5236', '#4f6f5a', '#8a6a4a', '#5f7a8a', '#6b4a3a'];
 const WASHING = ['#3f6a8a', '#f4ece0', '#d4678a', '#e8b44a', '#93ab8c', '#ffffff', '#c7605a'];
 
-export function cityGrammar({ seed = 3, lots = null, area = null, floorHeight = 3.1, bay = 2.4, plaster = true } = {}) {
+export function cityGrammar({ seed = 3, lots = null, area = null, floorHeight = 3.1, bay = 2.4, plaster = true, shadows = true } = {}) {
   const r = rng(seed);
   const pick = list => list[Math.floor(r() * list.length)];
   // ── where the buildings stand
@@ -523,7 +528,7 @@ export function cityGrammar({ seed = 3, lots = null, area = null, floorHeight = 
   }, { size: 128, colors: ['#e2dace', '#ffffff'], normalStrength: 0.7, roughness: [0.85, 1], repeat: [3, 4], seed }) : null;
 
   const KINDS = {
-    mass: ['box', () => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, ...(plasterMaps || {}) })],
+    mass: ['box', () => worldTiled(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, ...(plasterMaps || {}) }))],
     band: ['box', () => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95 })],
     parapet: ['box', () => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95 })],
     frame: ['box', () => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7 })],
@@ -539,8 +544,32 @@ export function cityGrammar({ seed = 3, lots = null, area = null, floorHeight = 
     rebar: ['tank', () => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7, metalness: 0.3 })],
     tank: ['tank', () => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 })],
     dish: ['dish', () => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.45, side: THREE.DoubleSide })],
-    roomlet: ['box', () => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, ...(plasterMaps || {}) })],
+    roomlet: ['box', () => worldTiled(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, ...(plasterMaps || {}) }))],
   };
+  // The plaster is laid on in metres, not once per face: each instance's size
+  // (from its matrix) scales the face's texture coordinates, so a 20 m wall
+  // and a 3 m roof room get the same grain.
+  function worldTiled(mat) {
+    mat.onBeforeCompile = sh => {
+      sh.vertexShader = sh.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
+        #ifdef USE_INSTANCING
+          vec3 isz = vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) );
+          vec2 face = abs( normal.y ) > 0.5 ? isz.xz : ( abs( normal.x ) > 0.5 ? isz.zy : isz.xy );
+          vec2 tuv = uv * face / 4.0; // one tile every 4 m
+          #ifdef USE_MAP
+            vMapUv = ( mapTransform * vec3( tuv, 1.0 ) ).xy;
+          #endif
+          #ifdef USE_NORMALMAP
+            vNormalMapUv = ( normalMapTransform * vec3( tuv, 1.0 ) ).xy;
+          #endif
+          #ifdef USE_ROUGHNESSMAP
+            vRoughnessMapUv = ( roughnessMapTransform * vec3( tuv, 1.0 ) ).xy;
+          #endif
+        #endif`);
+    };
+    mat.customProgramCacheKey = () => 'cairo-plaster';
+    return mat;
+  }
   // window panes: dark glass by day; at night ~a third of them light up warm
   const nightU = { value: 0 };
   function paneMaterial() {
@@ -564,8 +593,9 @@ export function cityGrammar({ seed = 3, lots = null, area = null, floorHeight = 
     const lit = kind === 'pane' ? new Float32Array(list.length) : null;
     list.forEach(([mm, col, l], i) => { im.setMatrixAt(i, mm); if (col) im.setColorAt(i, col); if (lit) lit[i] = l; });
     if (lit) im.geometry = geo.plane.clone(), im.geometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(lit, 1));
-    im.castShadow = !['pane', 'washing', 'rebar'].includes(kind);
-    im.receiveShadow = true;
+    // (a far-off city needn't cast: its bounds would pull every instance into the shadow map)
+    im.castShadow = shadows && !['pane', 'washing', 'rebar'].includes(kind);
+    im.receiveShadow = shadows;
     im.name = 'city-' + kind;
     group.add(im);
     instances += list.length;

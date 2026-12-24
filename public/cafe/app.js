@@ -196,7 +196,8 @@ function makePost() {
       hideOwn();
       this.scene.traverse(o => {
         const m = o.material;
-        if (o.isSprite || (m && !Array.isArray(m) && m.transparent && (m.opacity < 0.95 || m.depthWrite === false))) o.visible = false;
+        // (nor water: AO belongs on the pool's floor and corners under it, not on its rippling surface)
+        if (o.isSprite || o.isWater || o.userData.noAO || (m && !Array.isArray(m) && m.transparent && (m.opacity < 0.95 || m.depthWrite === false))) o.visible = false;
       });
     };
     composer.addPass(ao);
@@ -6538,7 +6539,7 @@ function openStories2() {
 }
 $('talkStory').onclick = openStories2;
 $('storyStop').onclick = () => { if (confirm('Stop the story? You can start it again any time.')) stories.stop(); };
-if (new URLSearchParams(location.search).has('debug')) window.__cafe = { games, tour, invite, takePhoto, openShare, player, cam, state, world, camera, staff, goToRoom, openCommonTV, openPiano, openGuitar, goSit, openKoshari, toggleBalconyDoor, radio, post, openShelf, openBook, openPhoto, regulars, sound, openEvents, openSpecials, calendar, refreshBoards, refreshEvents, get arcade() { return arcade; }, openAuthorShelf, openWriting, openCinema, openMenu, standUp, openBaking, openStretch, openPaint, startMachine, openAhwa, playRecords, setMovie, openTent, openTea, openStory, openLetter, openPostHole, takeSteam, openRecorder, openScope, openEscape, startEscape, openStories, openSprint, openBBCounter, openBlindDate, openBrowse, openPottery, openPots, openFlowerShop, openPet, openParty, findPumpkin, cutCake, throwConfetti, openHand, stories, openStories2, doMove, applyQuality, gfx, refreshWeather };
+if (new URLSearchParams(location.search).has('debug')) window.__cafe = { games, tour, invite, takePhoto, openShare, player, cam, state, world, camera, staff, goToRoom, openCommonTV, openPiano, openGuitar, goSit, openKoshari, toggleBalconyDoor, radio, post, openShelf, openBook, openPhoto, regulars, sound, openEvents, openSpecials, calendar, refreshBoards, refreshEvents, get arcade() { return arcade; }, openAuthorShelf, openWriting, openCinema, openMenu, standUp, openBaking, openStretch, openPaint, startMachine, openAhwa, playRecords, setMovie, openTent, openTea, openStory, openLetter, openPostHole, takeSteam, openRecorder, openScope, openEscape, startEscape, openStories, openSprint, openBBCounter, openBlindDate, openBrowse, openPottery, openPots, openFlowerShop, openPet, openParty, findPumpkin, cutCake, throwConfetti, openHand, stories, openStories2, doMove, applyQuality, gfx, refreshWeather, renderPost: post };
 
 // ───────────────────────────────────────── start
 

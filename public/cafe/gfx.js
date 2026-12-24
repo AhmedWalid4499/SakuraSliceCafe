@@ -46,7 +46,8 @@ export function installSoftShadows() {
 		vec2( -0.265, -0.419 ), vec2( 0.792, 0.191 ), vec2( -0.242, 0.997 ), vec2( -0.814, 0.914 ), vec2( 0.200, 0.786 ), vec2( 0.144, -0.141 ) );
 	float pcssShadow( sampler2D map, vec2 size, float radius, vec4 c ) {
 		vec2 texel = 1.0 / size;
-		float a = fract( sin( dot( gl_FragCoord.xy, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) * 6.2831853;
+		// (each pixel turns the disk a little: interleaved gradient noise, smooth to the eye)
+		float a = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) * 6.2831853;
 		mat2 rot = mat2( cos( a ), sin( a ), -sin( a ), cos( a ) );
 		// 1. the blockers: the average depth of whatever is in front of us
 		float search = ( 3.0 + radius * 4.0 ) * texel.x;
@@ -135,7 +136,7 @@ function waterNormalMap(seed = 1, size = 256) {
   const hgt = (x, y) => waves.reduce((t, w) => t + w.a * Math.sin(((w.fx * x + w.fy * y) / size) * Math.PI * 2 + w.p), 0);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const dx = hgt(x + 1, y) - hgt(x - 1, y), dy = hgt(x, y + 1) - hgt(x, y - 1);
-    let nx = -dx * 1.6, ny = -dy * 1.6, nz = 1; const l = Math.hypot(nx, ny, nz);
+    let nx = -dx * 0.7, ny = -dy * 0.7, nz = 1; const l = Math.hypot(nx, ny, nz); // (gentle: strong ripples alias in the reflection)
     const i = (y * size + x) * 4;
     img.data[i] = (nx / l * 0.5 + 0.5) * 255; img.data[i + 1] = (ny / l * 0.5 + 0.5) * 255; img.data[i + 2] = (nz / l * 0.5 + 0.5) * 255; img.data[i + 3] = 255;
   }
@@ -158,6 +159,12 @@ export function refractiveWater(geometry, plain, { color = '#9fe0ff', scale = 3,
     normalMap0: waterMaps[0], normalMap1: waterMaps[1], reflectivity: 0.04, clipBias: 0.002,
   });
   w.rotation.x = -Math.PI / 2;
+  // keep the sun's glints on the ripples within a sane range: a pixel a hundred
+  // times brighter than white turns into coloured flecks in the bloom and the
+  // lens fringing
+  w.material.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <tonemapping_fragment>', 'gl_FragColor.rgb = min( gl_FragColor.rgb, vec3( 2.2 ) );\n#include <tonemapping_fragment>');
+  };
   if (plain) { w.position.copy(plain.position); w.position.y += 0.003; w.userData = plain.userData; }
   w.renderOrder = 2;
   registry.waters.push({ w, plain });
@@ -223,24 +230,38 @@ const shaftShader = {
                  mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z); }
     void main() {
       // vL: x, y across the window (-0.5..0.5), z along the shaft (0 at the glass, 1 at its end)
-      float edge = smoothstep(0.5, 0.25, abs(vL.x)) * smoothstep(0.5, 0.25, abs(vL.y));
+      // (1 - smoothstep(a, b): smoothstep with its edges reversed is undefined in GLSL)
+      float edge = (1.0 - smoothstep(0.25, 0.5, abs(vL.x))) * (1.0 - smoothstep(0.25, 0.5, abs(vL.y)));
       float along = pow(1.0 - clamp(vL.z, 0.0, 1.0), 1.6) * smoothstep(0.0, 0.08, vL.z);
       float dust = 0.65 + 0.35 * noise(vec3(vL.x * 6.0, vL.y * 6.0 - uTime * 0.15, vL.z * 4.0 + uTime * 0.05));
-      float facing = 0.35 + 0.65 * (1.0 - abs(dot(vN, vV))); // softer when you look straight through
-      float a = edge * along * dust * facing * uAmount;
+      // each slice fades as you see it edge-on, so the slices never show as lines
+      float facing = smoothstep(0.05, 0.45, abs(dot(vN, vV)));
+      float a = edge * along * dust * facing * uAmount * 0.22; // (about five slices lie along any look through it)
       gl_FragColor = vec4(uColor * a, 1.0);
     }`,
 };
-// A shaft of light coming in through a window w × h, along `dir` (in the
-// window's frame: +z goes into the room), `len` long. Lives in the window's
-// group: put it where the glass is.
-// A shaft as a box whose corners can be put anywhere: `aL` keeps each corner's
-// place in the shaft (x, y across the window from -0.5 to 0.5; z from the glass,
-// 0, to where it lands, 1) for the shader, whatever the shape.
-export function shaftMesh({ color = '#ffe2b0', amount = 0.16, managed = false } = {}) {
-  const g = new THREE.BoxGeometry(1, 1, 1, 1, 1, 1);
-  g.translate(0, 0, 0.5);
-  g.setAttribute('aL', g.attributes.position.clone());
+// The light is drawn as a stack of soft slices through the shaft's volume (the
+// usual way to draw light beams in real time): twelve across it, from the
+// glass to where it lands, and six along it. (Shading only a box's outer faces
+// would show nothing: every face lies on an edge where the light fades to 0.)
+function shaftGeometry() {
+  const L = [], idx = [];
+  const quad = (a, b, c, d) => { const o = L.length / 3; L.push(...a, ...b, ...c, ...d); idx.push(o, o + 1, o + 2, o, o + 2, o + 3); };
+  for (let i = 0; i < 12; i++) { const z = (i + 0.5) / 12; quad([-0.5, -0.5, z], [0.5, -0.5, z], [0.5, 0.5, z], [-0.5, 0.5, z]); }
+  for (const x of [-0.3, -0.1, 0.1, 0.3]) quad([x, -0.5, 0], [x, 0.5, 0], [x, 0.5, 1], [x, -0.5, 1]);
+  for (const y of [-0.2, 0.2]) quad([-0.5, y, 0], [0.5, y, 0], [0.5, y, 1], [-0.5, y, 1]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(L.slice(), 3));
+  g.setAttribute('aL', new THREE.Float32BufferAttribute(L, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+// A shaft whose corners can be put anywhere (`position`); `aL` keeps each
+// corner's place in the shaft — x, y across the window from -0.5 to 0.5, z from
+// the glass (0) to where the light lands (1) — for the shader, whatever the shape.
+export function shaftMesh({ color = '#ffe2b0', amount = 0.26, managed = false } = {}) {
+  const g = shaftGeometry();
   const m = new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 }, uAmount: { value: amount }, uColor: { value: new THREE.Color(color) } },
     vertexShader: shaftShader.vertexShader, fragmentShader: shaftShader.fragmentShader,
